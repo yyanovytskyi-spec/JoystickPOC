@@ -108,6 +108,146 @@ function useGamepads() {
   return gamepads;
 }
 
+function createHidSnapshot(device, reportCount = 0, lastReport = null) {
+  return {
+    collections: device.collections?.length ?? 0,
+    opened: device.opened,
+    productId: device.productId,
+    productName: device.productName || "Unnamed HID device",
+    reportCount,
+    vendorId: device.vendorId,
+    lastReport,
+  };
+}
+
+function formatHexId(value) {
+  return `0x${value.toString(16).padStart(4, "0")}`;
+}
+
+function useHidDevices() {
+  const [devices, setDevices] = useState([]);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    if (!browserSupport.webhid) {
+      return undefined;
+    }
+
+    let isMounted = true;
+
+    async function loadPermittedDevices() {
+      const permittedDevices = await navigator.hid.getDevices();
+
+      if (isMounted) {
+        setDevices(permittedDevices.map((device) => createHidSnapshot(device)));
+      }
+    }
+
+    function handleConnect(event) {
+      setDevices((currentDevices) => {
+        const otherDevices = currentDevices.filter(
+          (device) =>
+            device.vendorId !== event.device.vendorId ||
+            device.productId !== event.device.productId,
+        );
+
+        return [...otherDevices, createHidSnapshot(event.device)];
+      });
+    }
+
+    function handleDisconnect(event) {
+      setDevices((currentDevices) =>
+        currentDevices.map((device) =>
+          device.vendorId === event.device.vendorId &&
+          device.productId === event.device.productId
+            ? { ...device, opened: false }
+            : device,
+        ),
+      );
+    }
+
+    navigator.hid.addEventListener("connect", handleConnect);
+    navigator.hid.addEventListener("disconnect", handleDisconnect);
+    loadPermittedDevices().catch((loadError) => {
+      if (isMounted) {
+        setError(loadError.message);
+      }
+    });
+
+    return () => {
+      isMounted = false;
+      navigator.hid.removeEventListener("connect", handleConnect);
+      navigator.hid.removeEventListener("disconnect", handleDisconnect);
+    };
+  }, []);
+
+  async function requestDevices() {
+    if (!browserSupport.webhid) {
+      return;
+    }
+
+    setError("");
+
+    try {
+      const selectedDevices = await navigator.hid.requestDevice({ filters: [] });
+      const nextDevices = [];
+
+      for (const device of selectedDevices) {
+        if (!device.opened) {
+          await device.open();
+        }
+
+        device.addEventListener("inputreport", (event) => {
+          const lastReport = {
+            byteLength: event.data.byteLength,
+            reportId: event.reportId,
+          };
+
+          setDevices((currentDevices) =>
+            currentDevices.map((currentDevice) =>
+              currentDevice.vendorId === device.vendorId &&
+              currentDevice.productId === device.productId
+                ? {
+                    ...currentDevice,
+                    lastReport,
+                    opened: device.opened,
+                    reportCount: currentDevice.reportCount + 1,
+                  }
+                : currentDevice,
+            ),
+          );
+        });
+
+        nextDevices.push(createHidSnapshot(device));
+      }
+
+      setDevices((currentDevices) => {
+        const mergedDevices = [...currentDevices];
+
+        for (const selectedDevice of nextDevices) {
+          const existingIndex = mergedDevices.findIndex(
+            (device) =>
+              device.vendorId === selectedDevice.vendorId &&
+              device.productId === selectedDevice.productId,
+          );
+
+          if (existingIndex >= 0) {
+            mergedDevices[existingIndex] = selectedDevice;
+          } else {
+            mergedDevices.push(selectedDevice);
+          }
+        }
+
+        return mergedDevices;
+      });
+    } catch (requestError) {
+      setError(requestError.message);
+    }
+  }
+
+  return { devices, error, requestDevices };
+}
+
 function ApiStatus({ detail, label, supported }) {
   return (
     <div className="status-tile">
@@ -194,14 +334,75 @@ function JoystickPanel({ gamepad = EMPTY_GAMEPAD, number, variant = "primary" })
   );
 }
 
+function HidDiagnostics({ devices, error, onConnect }) {
+  return (
+    <section className="diagnostics" aria-label="HID diagnostics">
+      <div>
+        <h2>WebHID diagnostics</h2>
+        <p>
+          {devices.length
+            ? `${devices.length} HID device${devices.length === 1 ? "" : "s"} selected`
+            : "No HID device selected yet."}
+        </p>
+      </div>
+
+      <button type="button" disabled={!browserSupport.webhid} onClick={onConnect}>
+        Connect HID device
+      </button>
+
+      {error ? <p className="diagnostic-error">{error}</p> : null}
+
+      {devices.length ? (
+        <div className="hid-device-list">
+          {devices.map((device) => (
+            <article
+              className="hid-device"
+              key={`${device.vendorId}-${device.productId}-${device.productName}`}
+            >
+              <strong>{device.productName}</strong>
+              <dl className="hid-metrics">
+                <div>
+                  <dt>Vendor</dt>
+                  <dd>{formatHexId(device.vendorId)}</dd>
+                </div>
+                <div>
+                  <dt>Product</dt>
+                  <dd>{formatHexId(device.productId)}</dd>
+                </div>
+                <div>
+                  <dt>Opened</dt>
+                  <dd>{device.opened ? "yes" : "no"}</dd>
+                </div>
+                <div>
+                  <dt>Reports</dt>
+                  <dd>{device.reportCount}</dd>
+                </div>
+                <div>
+                  <dt>Collections</dt>
+                  <dd>{device.collections}</dd>
+                </div>
+                <div>
+                  <dt>Last report</dt>
+                  <dd>
+                    {device.lastReport
+                      ? `id ${device.lastReport.reportId}, ${device.lastReport.byteLength} bytes`
+                      : "-"}
+                  </dd>
+                </div>
+              </dl>
+            </article>
+          ))}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 export default function App() {
   const gamepads = useGamepads();
+  const hid = useHidDevices();
   const firstGamepad = gamepads[0] ?? EMPTY_GAMEPAD;
   const secondGamepad = gamepads[1] ?? EMPTY_GAMEPAD;
-
-  function handleConnectHid() {
-    // WebHID request flow is intentionally added after Gamepad API validation.
-  }
 
   return (
     <main className="app-shell">
@@ -226,15 +427,11 @@ export default function App() {
         <JoystickPanel gamepad={secondGamepad} number={2} variant="secondary" />
       </section>
 
-      <section className="diagnostics" aria-label="HID diagnostics">
-        <div>
-          <h2>WebHID diagnostics</h2>
-          <p>No HID device selected yet.</p>
-        </div>
-        <button type="button" disabled={!browserSupport.webhid} onClick={handleConnectHid}>
-          Connect HID device
-        </button>
-      </section>
+      <HidDiagnostics
+        devices={hid.devices}
+        error={hid.error}
+        onConnect={hid.requestDevices}
+      />
     </main>
   );
 }
