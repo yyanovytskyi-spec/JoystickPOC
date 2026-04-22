@@ -104,6 +104,13 @@ h2 {
   margin-bottom: 8px;
 }
 
+.status-tile small {
+  color: #637a75;
+  display: block;
+  font-size: 0.8rem;
+  margin-top: 8px;
+}
+
 .workspace {
   display: grid;
   gap: 20px;
@@ -200,6 +207,7 @@ h2 {
 .metrics div {
   background: #f3f7f5;
   border-radius: 8px;
+  min-width: 0;
   padding: 12px;
 }
 
