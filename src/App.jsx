@@ -18,6 +18,8 @@ const EMPTY_GAMEPAD = {
 const AXIS_DEADZONE = 0.08;
 const PEER_STALE_AFTER_MS = 15000;
 const HEARTBEAT_INTERVAL_MS = 5000;
+const ASSIGNMENT_AXIS_THRESHOLD = 0.5;
+const ASSIGNMENT_BUTTON_THRESHOLD = 0.5;
 const TAB_CHANNEL_NAME = "joystick-tab-coordination";
 const KEYBOARD_SCHEMES = [
   {
@@ -166,6 +168,96 @@ function useTabSlot() {
   }
 
   return { setSlot: updateSlot, slot };
+}
+
+function createEmptyManualAssignment() {
+  return {
+    assignedAt: null,
+    assignmentSource: "auto",
+    lastKnownIndex: null,
+    mode: "auto",
+    preferredGamepadId: "",
+    preferredGamepadLabel: "",
+  };
+}
+
+function useManualSlotAssignments() {
+  const [assignments, setAssignments] = useState(() => ({
+    "1": createEmptyManualAssignment(),
+    "2": createEmptyManualAssignment(),
+  }));
+
+  function startAssignment(slot) {
+    setAssignments((currentAssignments) => ({
+      ...currentAssignments,
+      [slot]: {
+        ...currentAssignments[slot],
+        assignmentSource: "manual-select",
+        mode: "waiting-for-input",
+      },
+    }));
+  }
+
+  function returnToAuto(slot) {
+    setAssignments((currentAssignments) => ({
+      ...currentAssignments,
+      [slot]: createEmptyManualAssignment(),
+    }));
+  }
+
+  function completeAssignment(slot, gamepad, source = "button-press") {
+    setAssignments((currentAssignments) => ({
+      ...currentAssignments,
+      [slot]: {
+        assignedAt: Date.now(),
+        assignmentSource: source,
+        lastKnownIndex: gamepad.index,
+        mode: "manual",
+        preferredGamepadId: gamepad.id,
+        preferredGamepadLabel: formatGamepadLabel(gamepad),
+      },
+    }));
+  }
+
+  function refreshAssignment(slot, gamepad) {
+    setAssignments((currentAssignments) => {
+      const currentAssignment = currentAssignments[slot];
+
+      if (
+        currentAssignment.mode !== "manual" ||
+        currentAssignment.preferredGamepadId !== gamepad.id
+      ) {
+        return currentAssignments;
+      }
+
+      return {
+        ...currentAssignments,
+        [slot]: {
+          ...currentAssignment,
+          lastKnownIndex: gamepad.index,
+          preferredGamepadLabel: formatGamepadLabel(gamepad),
+        },
+      };
+    });
+  }
+
+  return {
+    assignments,
+    completeAssignment,
+    refreshAssignment,
+    returnToAuto,
+    startAssignment,
+  };
+}
+
+function detectAssignmentCandidate(gamepads) {
+  return (
+    gamepads.find(
+      (gamepad) =>
+        gamepad.buttons.some((button) => button.value > ASSIGNMENT_BUTTON_THRESHOLD) ||
+        gamepad.axes.some((axis) => Math.abs(axis) > ASSIGNMENT_AXIS_THRESHOLD),
+    ) ?? null
+  );
 }
 
 function createPeerSnapshot(message) {
@@ -525,6 +617,7 @@ function useSlotAssignment(gamepad, slot, slotLock) {
     preferredId: "",
     preferredIndex: null,
     previousLabel: "",
+    recoveredLabel: "",
     status: "inactive",
   }));
 
@@ -554,6 +647,7 @@ function useSlotAssignment(gamepad, slot, slotLock) {
           preferredId: gamepad.id,
           preferredIndex: gamepad.index,
           previousLabel: "",
+          recoveredLabel: "",
           status: "mapped",
         };
       }
@@ -564,7 +658,19 @@ function useSlotAssignment(gamepad, slot, slotLock) {
           preferredId: gamepad.id,
           preferredIndex: gamepad.index,
           previousLabel: currentAssignment.currentLabel,
+          recoveredLabel: "",
           status: "remapped",
+        };
+      }
+
+      if (
+        currentAssignment.status === "waiting" &&
+        currentAssignment.currentLabel === nextLabel
+      ) {
+        return {
+          ...currentAssignment,
+          recoveredLabel: nextLabel,
+          status: "recovered",
         };
       }
 
@@ -572,6 +678,7 @@ function useSlotAssignment(gamepad, slot, slotLock) {
         ...currentAssignment,
         preferredId: gamepad.id,
         preferredIndex: gamepad.index,
+        recoveredLabel: "",
         status: "mapped",
       };
     });
@@ -582,6 +689,26 @@ function useSlotAssignment(gamepad, slot, slotLock) {
 
 function resolveOwnedSlotGamepad(gamepads, slot, slotAssignment, slotLock) {
   if (!slotLock.owned) {
+    return EMPTY_GAMEPAD;
+  }
+
+  if (slotAssignment.mode === "manual") {
+    const manualById = gamepads.find(
+      (gamepad) => gamepad.id === slotAssignment.preferredGamepadId,
+    );
+
+    if (manualById) {
+      return manualById;
+    }
+
+    const manualByIndex = gamepads.find(
+      (gamepad) => gamepad.index === slotAssignment.lastKnownIndex,
+    );
+
+    if (manualByIndex) {
+      return manualByIndex;
+    }
+
     return EMPTY_GAMEPAD;
   }
 
@@ -844,6 +971,73 @@ function TabSlotCard({ onSlotChange, slot }) {
   );
 }
 
+function ManualAssignmentStateCard({ assignment, onAssign, onReturnToAuto, slot }) {
+  const modeLabel =
+    assignment.mode === "waiting-for-input" ? "waiting-for-input" : assignment.mode;
+  let badgeLabel = "Auto";
+  let badgeClassName = "manual-mode-badge is-auto";
+  let summary = `slot-${slot} is using automatic controller routing.`;
+
+  if (assignment.mode === "waiting-for-input") {
+    badgeLabel = "Listening";
+    badgeClassName = "manual-mode-badge is-listening";
+    summary = `slot-${slot} is waiting for a controller interaction.`;
+  } else if (assignment.mode === "manual") {
+    badgeLabel = "Manual";
+    badgeClassName = "manual-mode-badge is-manual";
+    summary = assignment.preferredGamepadLabel
+      ? `slot-${slot} is manually assigned to ${assignment.preferredGamepadLabel}.`
+      : `slot-${slot} is manually assigned.`;
+  }
+
+  if (assignment.status === "recovered" && assignment.recoveredLabel) {
+    summary = `slot-${slot} recovered ${assignment.recoveredLabel}.`;
+  }
+
+  const detail =
+    assignment.mode === "waiting-for-input"
+      ? "Press any button or move a stick on the desired controller."
+      : `Preferred gamepad ID: ${assignment.preferredGamepadId || "not set"}. Last known index: ${
+          assignment.lastKnownIndex === null ? "not set" : assignment.lastKnownIndex
+        }.`;
+  const recoveryNote =
+    assignment.status === "recovered" && assignment.recoveredLabel
+      ? `Recovered controller: ${assignment.recoveredLabel}`
+      : null;
+  const metadata = assignment.assignedAt
+    ? `Assigned via ${assignment.assignmentSource} at ${new Date(
+        assignment.assignedAt,
+      ).toLocaleTimeString()}.`
+    : "No manual assignment captured yet.";
+
+  return (
+    <section className="manual-assignment-card" aria-label="Manual assignment state">
+      <span className="status-label">Slot Assignment State</span>
+      <strong>{`slot-${slot} uses ${modeLabel} mode`}</strong>
+      <div className="manual-mode-summary">
+        <span className={badgeClassName}>{badgeLabel}</span>
+        <p>{summary}</p>
+      </div>
+      <small>{detail}</small>
+      {recoveryNote ? <p className="assignment-metadata">{recoveryNote}</p> : null}
+      <p className="assignment-metadata">{metadata}</p>
+      <div className="assignment-actions">
+        <button onClick={() => onAssign(slot)} type="button">
+          Assign controller
+        </button>
+        <button
+          className="secondary-action"
+          disabled={assignment.mode === "auto"}
+          onClick={() => onReturnToAuto(slot)}
+          type="button"
+        >
+          Return to auto
+        </button>
+      </div>
+    </section>
+  );
+}
+
 function CoordinationCard({ peers }) {
   return (
     <section className="coordination-card" aria-label="Tab coordination">
@@ -1068,7 +1262,11 @@ function SlotRoutingCard({ assignedGamepad, assignment, slot, slotLock }) {
   let description = "No physical joystick is routed here because this tab does not own the slot.";
   let detail = "";
 
-  if (slotLock.owned && assignedGamepad.connected) {
+  if (slotLock.owned && assignment.mode === "manual" && !assignedGamepad.connected) {
+    title = `slot-${slot} is waiting for assigned controller`;
+    description =
+      assignment.preferredGamepadLabel || "The manually assigned controller is not connected.";
+  } else if (slotLock.owned && assignedGamepad.connected) {
     title = `slot-${slot} is routed to gamepad index ${assignedGamepad.index}`;
     description = assignedGamepad.id;
   } else if (slotLock.owned) {
@@ -1080,6 +1278,10 @@ function SlotRoutingCard({ assignedGamepad, assignment, slot, slotLock }) {
     detail = `Last mapped device: ${assignment.currentLabel}`;
   } else if (assignment.status === "remapped" && assignment.previousLabel) {
     detail = `Reassigned from ${assignment.previousLabel} to ${assignment.currentLabel}`;
+  } else if (assignment.status === "recovered" && assignment.recoveredLabel) {
+    detail = `Recovered assigned controller ${assignment.recoveredLabel}`;
+  } else if (assignment.mode === "manual" && assignment.preferredGamepadId) {
+    detail = `Manual preference: ${assignment.preferredGamepadLabel}`;
   }
 
   return (
@@ -1211,11 +1413,13 @@ function TestChecklist() {
 export default function App() {
   const tabId = useTabId();
   const tabSlot = useTabSlot();
+  const manualAssignmentState = useManualSlotAssignments();
   const slotLock = useSlotLock(tabSlot.slot, tabId);
   const peerTabs = useTabCoordination(tabId, tabSlot.slot, slotLock);
   const gamepads = useGamepads();
   const keyboardGamepads = useKeyboardGamepads();
   const hid = useHidDevices();
+  const activeManualAssignment = manualAssignmentState.assignments[tabSlot.slot];
   const baseSlotGamepad =
     slotLock.owned ? gamepads[getSlotIndex(tabSlot.slot)] ?? EMPTY_GAMEPAD : EMPTY_GAMEPAD;
   const slotAssignment = useSlotAssignment(baseSlotGamepad, tabSlot.slot, slotLock);
@@ -1238,6 +1442,43 @@ export default function App() {
     keyboardGamepads[1] ?? EMPTY_GAMEPAD,
   );
 
+  useEffect(() => {
+    if (
+      activeManualAssignment.mode !== "waiting-for-input" ||
+      !slotLock.owned
+    ) {
+      return;
+    }
+
+    const candidate = detectAssignmentCandidate(gamepads);
+
+    if (candidate) {
+      manualAssignmentState.completeAssignment(tabSlot.slot, candidate);
+    }
+  }, [
+    activeManualAssignment.mode,
+    gamepads,
+    manualAssignmentState,
+    slotLock.owned,
+    tabSlot.slot,
+  ]);
+
+  useEffect(() => {
+    if (
+      activeManualAssignment.mode !== "manual" ||
+      !ownedSlotGamepad.connected
+    ) {
+      return;
+    }
+
+    manualAssignmentState.refreshAssignment(tabSlot.slot, ownedSlotGamepad);
+  }, [
+    activeManualAssignment.mode,
+    manualAssignmentState,
+    ownedSlotGamepad,
+    tabSlot.slot,
+  ]);
+
   return (
     <main className="app-shell">
       <header className="hero">
@@ -1258,6 +1499,12 @@ export default function App() {
 
       <TabDebugCard tabId={tabId} />
       <TabSlotCard onSlotChange={tabSlot.setSlot} slot={tabSlot.slot} />
+      <ManualAssignmentStateCard
+        assignment={activeManualAssignment}
+        onAssign={manualAssignmentState.startAssignment}
+        onReturnToAuto={manualAssignmentState.returnToAuto}
+        slot={tabSlot.slot}
+      />
       <CoordinationCard peers={peerTabs} />
       <SlotOwnershipCard lockState={slotLock} slot={tabSlot.slot} />
       <SlotRoutingCard

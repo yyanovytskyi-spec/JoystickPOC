@@ -150,6 +150,79 @@ h2 {
   padding: 16px 20px;
 }
 
+.manual-assignment-card {
+  background: #ffffff;
+  border: 1px solid #dce5df;
+  border-radius: 8px;
+  box-shadow: 0 18px 42px rgba(29, 48, 47, 0.08);
+  margin-top: 20px;
+  padding: 16px 20px;
+}
+
+.manual-assignment-card strong {
+  color: #122326;
+  display: block;
+  margin-top: 4px;
+}
+
+.manual-assignment-card small {
+  color: #637a75;
+  display: block;
+  font-size: 0.8rem;
+  margin-top: 8px;
+}
+
+.manual-mode-summary {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.manual-mode-summary p {
+  color: #58706c;
+  margin-bottom: 0;
+}
+
+.manual-mode-badge {
+  align-items: center;
+  border-radius: 999px;
+  display: inline-flex;
+  font-size: 0.78rem;
+  font-weight: 800;
+  min-height: 28px;
+  padding: 0 10px;
+}
+
+.manual-mode-badge.is-auto {
+  background: #eef4f1;
+  color: #48635e;
+}
+
+.manual-mode-badge.is-manual {
+  background: #e7effa;
+  color: #1f4f8a;
+}
+
+.manual-mode-badge.is-listening {
+  background: #fff3d7;
+  color: #916100;
+}
+
+.assignment-metadata {
+  color: #48635e;
+  font-size: 0.8rem;
+  margin: 12px 0 0;
+}
+
+.assignment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
 .ownership-card {
   background: #ffffff;
   border: 1px solid #dce5df;
@@ -661,6 +734,10 @@ h2 {
   }
 
   .ownership-actions {
+    flex-direction: column;
+  }
+
+  .assignment-actions {
     flex-direction: column;
   }
 
