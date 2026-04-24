@@ -119,6 +119,207 @@ h2 {
   margin-top: 28px;
 }
 
+.tab-debug-card {
+  background: #ffffff;
+  border: 1px solid #dce5df;
+  border-radius: 8px;
+  box-shadow: 0 18px 42px rgba(29, 48, 47, 0.08);
+  margin-top: 20px;
+  padding: 16px 20px;
+}
+
+.slot-card {
+  align-items: center;
+  background: #ffffff;
+  border: 1px solid #dce5df;
+  border-radius: 8px;
+  box-shadow: 0 18px 42px rgba(29, 48, 47, 0.08);
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+  margin-top: 20px;
+  padding: 16px 20px;
+}
+
+.coordination-card {
+  background: #ffffff;
+  border: 1px solid #dce5df;
+  border-radius: 8px;
+  box-shadow: 0 18px 42px rgba(29, 48, 47, 0.08);
+  margin-top: 20px;
+  padding: 16px 20px;
+}
+
+.ownership-card {
+  background: #ffffff;
+  border: 1px solid #dce5df;
+  border-radius: 8px;
+  box-shadow: 0 18px 42px rgba(29, 48, 47, 0.08);
+  margin-top: 20px;
+  padding: 16px 20px;
+}
+
+.routing-card {
+  background: #ffffff;
+  border: 1px solid #dce5df;
+  border-radius: 8px;
+  box-shadow: 0 18px 42px rgba(29, 48, 47, 0.08);
+  margin-top: 20px;
+  padding: 16px 20px;
+}
+
+.ownership-card strong {
+  color: #122326;
+  display: block;
+  margin-top: 4px;
+}
+
+.routing-card strong {
+  color: #122326;
+  display: block;
+  margin-top: 4px;
+}
+
+.ownership-card small {
+  color: #637a75;
+  display: block;
+  font-size: 0.8rem;
+  margin-top: 8px;
+}
+
+.ownership-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.secondary-action {
+  background: #edf3f1;
+  color: #334744;
+}
+
+.routing-card small {
+  color: #637a75;
+  display: block;
+  font-size: 0.8rem;
+  margin-top: 8px;
+}
+
+.routing-detail {
+  color: #48635e;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.8rem;
+  margin: 12px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.coordination-card strong {
+  color: #122326;
+  display: block;
+  margin-top: 4px;
+}
+
+.coordination-card small {
+  color: #637a75;
+  display: block;
+  font-size: 0.8rem;
+  margin-top: 8px;
+}
+
+.peer-list {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  margin-top: 16px;
+}
+
+.peer-card {
+  background: #f8fbf9;
+  border: 1px solid #dce5df;
+  border-radius: 8px;
+  padding: 14px;
+}
+
+.peer-state {
+  color: #48635e;
+  display: inline-block;
+  font-size: 0.76rem;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+
+.peer-state.is-owned {
+  color: #1d6a43;
+}
+
+.peer-card strong {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  overflow-wrap: anywhere;
+}
+
+.peer-slot {
+  color: #1f6f78;
+  display: inline-block;
+  font-size: 0.8rem;
+  font-weight: 700;
+  margin-bottom: 8px;
+}
+
+.slot-card strong {
+  color: #122326;
+  display: block;
+  margin-top: 4px;
+}
+
+.slot-card small {
+  color: #637a75;
+  display: block;
+  font-size: 0.8rem;
+  margin-top: 8px;
+  max-width: 560px;
+}
+
+.slot-switcher {
+  background: #edf3f1;
+  border: 1px solid #d3dfda;
+  border-radius: 8px;
+  display: inline-grid;
+  flex: 0 0 auto;
+  gap: 4px;
+  grid-template-columns: 1fr 1fr;
+  padding: 4px;
+}
+
+.slot-button {
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+  color: #48635e;
+  min-height: 38px;
+  padding: 0 14px;
+}
+
+.slot-button.is-active {
+  background: #1f6f78;
+  color: #ffffff;
+}
+
+.tab-debug-card strong {
+  color: #122326;
+  display: block;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+
+.tab-debug-card small {
+  color: #637a75;
+  display: block;
+  font-size: 0.8rem;
+  margin-top: 8px;
+}
+
 .panel {
   padding: 20px;
 }
@@ -139,6 +340,50 @@ h2 {
 .diagnostics p {
   color: #58706c;
   margin-bottom: 0;
+}
+
+.ownership-summary {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.ownership-summary p {
+  color: #58706c;
+  margin-bottom: 0;
+}
+
+.ownership-badge {
+  border-radius: 999px;
+  display: inline-flex;
+  font-size: 0.78rem;
+  font-weight: 800;
+  min-height: 28px;
+  padding: 0 10px;
+  align-items: center;
+}
+
+.ownership-badge.is-owned {
+  background: #e4f5ea;
+  color: #1d6a43;
+}
+
+.ownership-badge.is-taken {
+  background: #f8e7e2;
+  color: #a2321f;
+}
+
+.ownership-badge.is-pending {
+  background: #fff3d7;
+  color: #916100;
+}
+
+.ownership-badge.is-inactive,
+.ownership-badge.is-waiting {
+  background: #eef4f1;
+  color: #48635e;
 }
 
 .device-index {
@@ -248,6 +493,14 @@ h2 {
   font-size: 0.86rem;
   font-weight: 700;
   margin: 14px 0 0;
+}
+
+.device-name {
+  color: #48635e;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.84rem;
+  margin: 14px 0 0;
+  overflow-wrap: anywhere;
 }
 
 .diagnostics {
@@ -405,6 +658,19 @@ h2 {
   .status-grid,
   .metrics {
     grid-template-columns: 1fr;
+  }
+
+  .ownership-actions {
+    flex-direction: column;
+  }
+
+  .slot-card {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .slot-switcher {
+    width: 100%;
   }
 
   .diagnostics {

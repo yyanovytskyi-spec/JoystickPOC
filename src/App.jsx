@@ -16,6 +16,9 @@ const EMPTY_GAMEPAD = {
 };
 
 const AXIS_DEADZONE = 0.08;
+const PEER_STALE_AFTER_MS = 15000;
+const HEARTBEAT_INTERVAL_MS = 5000;
+const TAB_CHANNEL_NAME = "joystick-tab-coordination";
 const KEYBOARD_SCHEMES = [
   {
     down: "KeyS",
@@ -34,6 +37,7 @@ const KEYBOARD_SCHEMES = [
     up: "ArrowUp",
   },
 ];
+const SLOT_OPTIONS = ["1", "2"];
 
 function formatAxis(value) {
   return Number(value).toFixed(3);
@@ -126,6 +130,273 @@ function useGamepads() {
   }, []);
 
   return gamepads;
+}
+
+function createTabId() {
+  if (typeof crypto?.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+
+  return `tab-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function useTabId() {
+  const [tabId] = useState(() => createTabId());
+  return tabId;
+}
+
+function getInitialSlot() {
+  const url = new URL(window.location.href);
+  const slot = url.searchParams.get("slot");
+  return SLOT_OPTIONS.includes(slot) ? slot : "1";
+}
+
+function useTabSlot() {
+  const [slot, setSlot] = useState(() => getInitialSlot());
+
+  function updateSlot(nextSlot) {
+    if (!SLOT_OPTIONS.includes(nextSlot)) {
+      return;
+    }
+
+    const url = new URL(window.location.href);
+    url.searchParams.set("slot", nextSlot);
+    window.history.replaceState({}, "", url);
+    setSlot(nextSlot);
+  }
+
+  return { setSlot: updateSlot, slot };
+}
+
+function createPeerSnapshot(message) {
+  return {
+    lastSeenAt: message.timestamp,
+    owned: Boolean(message.owned),
+    slot: message.slot,
+    tabId: message.tabId,
+  };
+}
+
+function useTabCoordination(tabId, slot, lockState) {
+  const [peers, setPeers] = useState([]);
+
+  useEffect(() => {
+    if (typeof BroadcastChannel === "undefined") {
+      return undefined;
+    }
+
+    const channel = new BroadcastChannel(TAB_CHANNEL_NAME);
+
+    function upsertPeer(message) {
+      setPeers((currentPeers) => {
+        const nextPeer = createPeerSnapshot(message);
+        const otherPeers = currentPeers.filter((peer) => peer.tabId !== message.tabId);
+        return [...otherPeers, nextPeer].sort((left, right) =>
+          left.tabId.localeCompare(right.tabId),
+        );
+      });
+    }
+
+    function removePeer(message) {
+      setPeers((currentPeers) =>
+        currentPeers.filter((peer) => peer.tabId !== message.tabId),
+      );
+    }
+
+    function broadcast(type) {
+      channel.postMessage({
+        owned: lockState.owned,
+        slot,
+        tabId,
+        timestamp: Date.now(),
+        type,
+      });
+    }
+
+    function handleMessage(event) {
+      const message = event.data;
+
+      if (!message || message.tabId === tabId) {
+        return;
+      }
+
+      if (message.type === "hello") {
+        upsertPeer(message);
+        broadcast("presence");
+        return;
+      }
+
+      if (
+        message.type === "presence" ||
+        message.type === "slot-intent" ||
+        message.type === "slot-claimed" ||
+        message.type === "heartbeat"
+      ) {
+        upsertPeer(message);
+        return;
+      }
+
+      if (message.type === "goodbye" || message.type === "slot-released") {
+        removePeer(message);
+      }
+    }
+
+    function handleBeforeUnload() {
+      broadcast("goodbye");
+    }
+
+    channel.addEventListener("message", handleMessage);
+    window.addEventListener("beforeunload", handleBeforeUnload);
+
+    broadcast("hello");
+    broadcast("slot-intent");
+
+    if (lockState.owned) {
+      broadcast("slot-claimed");
+    }
+
+    const heartbeatId = window.setInterval(() => {
+      if (lockState.owned) {
+        broadcast("heartbeat");
+      }
+
+      setPeers((currentPeers) =>
+        currentPeers.filter(
+          (peer) => Date.now() - peer.lastSeenAt <= PEER_STALE_AFTER_MS,
+        ),
+      );
+    }, HEARTBEAT_INTERVAL_MS);
+
+    return () => {
+      if (lockState.owned) {
+        broadcast("slot-released");
+      }
+
+      broadcast("goodbye");
+      channel.removeEventListener("message", handleMessage);
+      channel.close();
+      window.clearInterval(heartbeatId);
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+    };
+  }, [lockState.owned, slot, tabId]);
+
+  return peers;
+}
+
+function useSlotLock(slot, tabId) {
+  const [claimRequested, setClaimRequested] = useState(true);
+  const [lockState, setLockState] = useState(() => ({
+    claimRequested: true,
+    lockName: `joystick-slot-${slot}`,
+    owned: false,
+    ownerTabId: null,
+    pending: "locks" in navigator,
+    supported: "locks" in navigator,
+  }));
+
+  useEffect(() => {
+    setClaimRequested(true);
+  }, [slot]);
+
+  useEffect(() => {
+    if (!("locks" in navigator)) {
+      setLockState({
+        claimRequested,
+        lockName: `joystick-slot-${slot}`,
+        owned: false,
+        ownerTabId: null,
+        pending: false,
+        supported: false,
+      });
+      return undefined;
+    }
+
+    if (!claimRequested) {
+      setLockState({
+        claimRequested,
+        lockName: `joystick-slot-${slot}`,
+        owned: false,
+        ownerTabId: null,
+        pending: false,
+        supported: true,
+      });
+      return undefined;
+    }
+
+    let active = true;
+    let releaseLock;
+    const lockName = `joystick-slot-${slot}`;
+
+    setLockState({
+      claimRequested,
+      lockName,
+      owned: false,
+      ownerTabId: null,
+      pending: true,
+      supported: true,
+    });
+
+    const releasePromise = new Promise((resolve) => {
+      releaseLock = resolve;
+    });
+
+    navigator.locks
+      .request(lockName, { ifAvailable: true }, async (lock) => {
+        if (!active) {
+          return;
+        }
+
+        if (!lock) {
+          setLockState({
+            claimRequested,
+            lockName,
+            owned: false,
+            ownerTabId: null,
+            pending: false,
+            supported: true,
+          });
+          return;
+        }
+
+        setLockState({
+          claimRequested,
+          lockName,
+          owned: true,
+          ownerTabId: tabId,
+          pending: false,
+          supported: true,
+        });
+
+        await releasePromise;
+      })
+      .catch(() => {
+        if (active) {
+          setLockState({
+            claimRequested,
+            lockName,
+            owned: false,
+            ownerTabId: null,
+            pending: false,
+            supported: true,
+          });
+        }
+      });
+
+    return () => {
+      active = false;
+      releaseLock?.();
+    };
+  }, [claimRequested, slot, tabId]);
+
+  function releaseOwnership() {
+    setClaimRequested(false);
+  }
+
+  function retryOwnership() {
+    setClaimRequested(true);
+  }
+
+  return { ...lockState, releaseOwnership, retryOwnership };
 }
 
 function isEditableElement(element) {
@@ -234,6 +505,79 @@ function mergeGamepadWithKeyboard(gamepad, keyboardGamepad) {
     inputSource: "Gamepad API + Keyboard",
     normalizedAxes: mergeAxes(gamepad.normalizedAxes, keyboardGamepad.normalizedAxes),
   };
+}
+
+function getSlotIndex(slot) {
+  return Number(slot) - 1;
+}
+
+function resolveOwnedSlotGamepad(gamepads, slot, slotLock) {
+  if (!slotLock.owned) {
+    return EMPTY_GAMEPAD;
+  }
+
+  return gamepads[getSlotIndex(slot)] ?? EMPTY_GAMEPAD;
+}
+
+function formatGamepadLabel(gamepad) {
+  if (!gamepad.connected) {
+    return "";
+  }
+
+  return `${gamepad.id} (#${gamepad.index})`;
+}
+
+function useSlotAssignment(gamepad, slot, slotLock) {
+  const [assignment, setAssignment] = useState(() => ({
+    currentLabel: "",
+    previousLabel: "",
+    status: "inactive",
+  }));
+
+  useEffect(() => {
+    if (!slotLock.owned) {
+      setAssignment((currentAssignment) => ({
+        ...currentAssignment,
+        status: "inactive",
+      }));
+      return;
+    }
+
+    if (!gamepad.connected) {
+      setAssignment((currentAssignment) => ({
+        ...currentAssignment,
+        status: "waiting",
+      }));
+      return;
+    }
+
+    const nextLabel = formatGamepadLabel(gamepad);
+
+    setAssignment((currentAssignment) => {
+      if (!currentAssignment.currentLabel) {
+        return {
+          currentLabel: nextLabel,
+          previousLabel: "",
+          status: "mapped",
+        };
+      }
+
+      if (currentAssignment.currentLabel !== nextLabel) {
+        return {
+          currentLabel: nextLabel,
+          previousLabel: currentAssignment.currentLabel,
+          status: "remapped",
+        };
+      }
+
+      return {
+        ...currentAssignment,
+        status: "mapped",
+      };
+    });
+  }, [gamepad.connected, gamepad.id, gamepad.index, slot, slotLock.owned]);
+
+  return assignment;
 }
 
 function getHidGroupKey(device) {
@@ -437,12 +781,179 @@ function ApiStatus({ detail, label, supported }) {
   );
 }
 
-function JoystickPanel({ gamepad = EMPTY_GAMEPAD, number, variant = "primary" }) {
+function TabDebugCard({ tabId }) {
+  return (
+    <section className="tab-debug-card" aria-label="Tab identity">
+      <span className="status-label">Tab Session</span>
+      <strong>{tabId}</strong>
+      <small>This ID is generated once per opened tab and kept only in memory.</small>
+    </section>
+  );
+}
+
+function TabSlotCard({ onSlotChange, slot }) {
+  return (
+    <section className="slot-card" aria-label="Tab slot selection">
+      <div>
+        <span className="status-label">Logical Slot</span>
+        <strong>{`slot-${slot}`}</strong>
+        <small>
+          This tab intends to own Joystick {slot}. URL sync is enabled through the
+          `slot` query parameter.
+        </small>
+      </div>
+
+      <div className="slot-switcher" role="group" aria-label="Choose joystick slot">
+        {SLOT_OPTIONS.map((slotOption) => (
+          <button
+            aria-pressed={slot === slotOption}
+            className={slot === slotOption ? "slot-button is-active" : "slot-button"}
+            key={slotOption}
+            onClick={() => onSlotChange(slotOption)}
+            type="button"
+          >
+            {`Joystick ${slotOption}`}
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function CoordinationCard({ peers }) {
+  return (
+    <section className="coordination-card" aria-label="Tab coordination">
+      <div>
+        <span className="status-label">BroadcastChannel</span>
+        <strong>{peers.length ? `${peers.length} peer tab(s) visible` : "No peer tabs yet"}</strong>
+        <small>
+          Tabs on the same origin exchange `tabId` and requested `slot` over the
+          coordination channel.
+        </small>
+      </div>
+
+      {peers.length ? (
+        <div className="peer-list">
+          {peers.map((peer) => (
+            <article className="peer-card" key={peer.tabId}>
+              <span className="peer-slot">{`slot-${peer.slot}`}</span>
+              <span className={peer.owned ? "peer-state is-owned" : "peer-state"}>
+                {peer.owned ? "owns slot" : "intent only"}
+              </span>
+              <strong>{peer.tabId}</strong>
+              <small>{`Seen ${new Date(peer.lastSeenAt).toLocaleTimeString()}`}</small>
+            </article>
+          ))}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function SlotOwnershipCard({ lockState, slot }) {
+  let title = "Ownership pending";
+  let description = `Trying to claim slot-${slot} through the Web Locks API.`;
+
+  if (!lockState.supported) {
+    title = "Web Locks unavailable";
+    description = "This browser does not support exclusive slot locking.";
+  } else if (!lockState.claimRequested) {
+    title = `slot-${slot} released`;
+    description = `This tab is not currently trying to own ${lockState.lockName}.`;
+  } else if (!lockState.pending && lockState.owned) {
+    title = `This tab owns slot-${slot}`;
+    description = `Lock ${lockState.lockName} is held by this tab.`;
+  } else if (!lockState.pending && !lockState.owned) {
+    title = `slot-${slot} is already taken`;
+    description = `Another tab already holds lock ${lockState.lockName}.`;
+  }
+
+  return (
+    <section className="ownership-card" aria-label="Slot ownership">
+      <span className="status-label">Web Locks</span>
+      <strong>{title}</strong>
+      <small>{description}</small>
+      <div className="ownership-actions">
+        <button
+          disabled={!lockState.supported || !lockState.claimRequested}
+          onClick={lockState.releaseOwnership}
+          type="button"
+        >
+          Release slot
+        </button>
+        <button
+          className="secondary-action"
+          disabled={!lockState.supported || lockState.claimRequested}
+          onClick={lockState.retryOwnership}
+          type="button"
+        >
+          Retry slot
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function getPanelOwnership(slotNumber, activeSlot, gamepad, slotLock) {
+  const isActiveSlot = activeSlot === String(slotNumber);
+
+  if (!isActiveSlot) {
+    return {
+      badge: "Inactive Here",
+      badgeClassName: "ownership-badge is-inactive",
+      description: `This tab is currently assigned to Joystick ${activeSlot}.`,
+      title: `Joystick ${slotNumber} is inactive in this tab`,
+    };
+  }
+
+  if (slotLock.pending) {
+    return {
+      badge: "Pending",
+      badgeClassName: "ownership-badge is-pending",
+      description: `Trying to claim Joystick ${slotNumber} for this tab.`,
+      title: `Claiming Joystick ${slotNumber}`,
+    };
+  }
+
+  if (!slotLock.owned) {
+    return {
+      badge: "Taken",
+      badgeClassName: "ownership-badge is-taken",
+      description: `Joystick ${slotNumber} is owned by another tab.`,
+      title: `Joystick ${slotNumber} is unavailable here`,
+    };
+  }
+
+  if (!gamepad.connected) {
+    return {
+      badge: "Waiting",
+      badgeClassName: "ownership-badge is-waiting",
+      description: `This tab owns Joystick ${slotNumber}, waiting for physical input.`,
+      title: `Waiting for Joystick ${slotNumber}`,
+    };
+  }
+
+  return {
+    badge: "Owned",
+    badgeClassName: "ownership-badge is-owned",
+    description: `This tab owns Joystick ${slotNumber}.`,
+    title: `This tab owns Joystick ${slotNumber}`,
+  };
+}
+
+function JoystickPanel({
+  activeSlot,
+  gamepad = EMPTY_GAMEPAD,
+  number,
+  slotLock,
+  variant = "primary",
+}) {
   const x = gamepad.normalizedAxes[0] ?? 0;
   const y = gamepad.normalizedAxes[1] ?? 0;
   const pressedButtons = gamepad.buttons
     .map((button, index) => (button.pressed ? index : null))
     .filter((index) => index !== null);
+  const ownership = getPanelOwnership(number, activeSlot, gamepad, slotLock);
   const dotStyle = {
     transform: `translate(calc(-50% + ${x * 42}%), calc(-50% + ${y * 42}%))`,
   };
@@ -452,11 +963,16 @@ function JoystickPanel({ gamepad = EMPTY_GAMEPAD, number, variant = "primary" })
       <div className="panel-header">
         <div>
           <h2>Joystick {number}</h2>
-          <p>{gamepad.connected ? gamepad.id : "Waiting for device"}</p>
+          <p>{ownership.title}</p>
         </div>
         <span className="device-index">
           {gamepad.connected ? `#${gamepad.index}` : `#${number}`}
         </span>
+      </div>
+
+      <div className="ownership-summary">
+        <span className={ownership.badgeClassName}>{ownership.badge}</span>
+        <p>{ownership.description}</p>
       </div>
 
       <div className="stick-stage" aria-label={`Joystick ${number} movement area`}>
@@ -514,10 +1030,41 @@ function JoystickPanel({ gamepad = EMPTY_GAMEPAD, number, variant = "primary" })
         </div>
       ) : null}
 
+      <p className="device-name">{gamepad.connected ? gamepad.id : "No mapped device"}</p>
+
       <p className="keyboard-hint">
         {number === 1 ? "Keyboard: W/A/S/D" : "Keyboard: Arrow keys"}
       </p>
     </article>
+  );
+}
+
+function SlotRoutingCard({ assignedGamepad, assignment, slot, slotLock }) {
+  let title = `slot-${slot} is not active in this tab`;
+  let description = "No physical joystick is routed here because this tab does not own the slot.";
+  let detail = "";
+
+  if (slotLock.owned && assignedGamepad.connected) {
+    title = `slot-${slot} is routed to gamepad index ${assignedGamepad.index}`;
+    description = assignedGamepad.id;
+  } else if (slotLock.owned) {
+    title = `slot-${slot} is owned by this tab`;
+    description = `Waiting for physical Joystick ${slot} to be connected.`;
+  }
+
+  if (assignment.status === "waiting" && assignment.currentLabel) {
+    detail = `Last mapped device: ${assignment.currentLabel}`;
+  } else if (assignment.status === "remapped" && assignment.previousLabel) {
+    detail = `Reassigned from ${assignment.previousLabel} to ${assignment.currentLabel}`;
+  }
+
+  return (
+    <section className="routing-card" aria-label="Slot gamepad routing">
+      <span className="status-label">Gamepad Routing</span>
+      <strong>{title}</strong>
+      <small>{description}</small>
+      {detail ? <p className="routing-detail">{detail}</p> : null}
+    </section>
   );
 }
 
@@ -638,15 +1185,25 @@ function TestChecklist() {
 }
 
 export default function App() {
+  const tabId = useTabId();
+  const tabSlot = useTabSlot();
+  const slotLock = useSlotLock(tabSlot.slot, tabId);
+  const peerTabs = useTabCoordination(tabId, tabSlot.slot, slotLock);
   const gamepads = useGamepads();
   const keyboardGamepads = useKeyboardGamepads();
   const hid = useHidDevices();
+  const ownedSlotGamepad = resolveOwnedSlotGamepad(gamepads, tabSlot.slot, slotLock);
+  const slotAssignment = useSlotAssignment(ownedSlotGamepad, tabSlot.slot, slotLock);
+  const firstPhysicalGamepad =
+    tabSlot.slot === "1" ? ownedSlotGamepad : EMPTY_GAMEPAD;
+  const secondPhysicalGamepad =
+    tabSlot.slot === "2" ? ownedSlotGamepad : EMPTY_GAMEPAD;
   const firstGamepad = mergeGamepadWithKeyboard(
-    gamepads[0] ?? EMPTY_GAMEPAD,
+    firstPhysicalGamepad,
     keyboardGamepads[0] ?? EMPTY_GAMEPAD,
   );
   const secondGamepad = mergeGamepadWithKeyboard(
-    gamepads[1] ?? EMPTY_GAMEPAD,
+    secondPhysicalGamepad,
     keyboardGamepads[1] ?? EMPTY_GAMEPAD,
   );
 
@@ -668,9 +1225,31 @@ export default function App() {
         </div>
       </header>
 
+      <TabDebugCard tabId={tabId} />
+      <TabSlotCard onSlotChange={tabSlot.setSlot} slot={tabSlot.slot} />
+      <CoordinationCard peers={peerTabs} />
+      <SlotOwnershipCard lockState={slotLock} slot={tabSlot.slot} />
+      <SlotRoutingCard
+        assignedGamepad={ownedSlotGamepad}
+        assignment={slotAssignment}
+        slot={tabSlot.slot}
+        slotLock={slotLock}
+      />
+
       <section className="workspace" aria-label="Joystick visualization workspace">
-        <JoystickPanel gamepad={firstGamepad} number={1} />
-        <JoystickPanel gamepad={secondGamepad} number={2} variant="secondary" />
+        <JoystickPanel
+          activeSlot={tabSlot.slot}
+          gamepad={firstGamepad}
+          number={1}
+          slotLock={slotLock}
+        />
+        <JoystickPanel
+          activeSlot={tabSlot.slot}
+          gamepad={secondGamepad}
+          number={2}
+          slotLock={slotLock}
+          variant="secondary"
+        />
       </section>
 
       <HidDiagnostics
