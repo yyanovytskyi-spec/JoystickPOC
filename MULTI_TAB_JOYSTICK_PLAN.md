@@ -245,6 +245,13 @@ Expected result:
 
 - better resilience to reconnects and device reorder
 
+Current POC status:
+
+- implemented
+- slot routing now prefers previously seen `gamepad.id`
+- if `gamepad.id` is unavailable in the current connected set, routing falls back to `lastKnownIndex`
+- only after those checks does the app fall back to connected order by slot
+
 ### Step 10. Test Matrix
 
 Test at least these scenarios:

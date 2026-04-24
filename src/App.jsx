@@ -511,14 +511,6 @@ function getSlotIndex(slot) {
   return Number(slot) - 1;
 }
 
-function resolveOwnedSlotGamepad(gamepads, slot, slotLock) {
-  if (!slotLock.owned) {
-    return EMPTY_GAMEPAD;
-  }
-
-  return gamepads[getSlotIndex(slot)] ?? EMPTY_GAMEPAD;
-}
-
 function formatGamepadLabel(gamepad) {
   if (!gamepad.connected) {
     return "";
@@ -530,6 +522,8 @@ function formatGamepadLabel(gamepad) {
 function useSlotAssignment(gamepad, slot, slotLock) {
   const [assignment, setAssignment] = useState(() => ({
     currentLabel: "",
+    preferredId: "",
+    preferredIndex: null,
     previousLabel: "",
     status: "inactive",
   }));
@@ -557,6 +551,8 @@ function useSlotAssignment(gamepad, slot, slotLock) {
       if (!currentAssignment.currentLabel) {
         return {
           currentLabel: nextLabel,
+          preferredId: gamepad.id,
+          preferredIndex: gamepad.index,
           previousLabel: "",
           status: "mapped",
         };
@@ -565,6 +561,8 @@ function useSlotAssignment(gamepad, slot, slotLock) {
       if (currentAssignment.currentLabel !== nextLabel) {
         return {
           currentLabel: nextLabel,
+          preferredId: gamepad.id,
+          preferredIndex: gamepad.index,
           previousLabel: currentAssignment.currentLabel,
           status: "remapped",
         };
@@ -572,12 +570,38 @@ function useSlotAssignment(gamepad, slot, slotLock) {
 
       return {
         ...currentAssignment,
+        preferredId: gamepad.id,
+        preferredIndex: gamepad.index,
         status: "mapped",
       };
     });
   }, [gamepad.connected, gamepad.id, gamepad.index, slot, slotLock.owned]);
 
   return assignment;
+}
+
+function resolveOwnedSlotGamepad(gamepads, slot, slotAssignment, slotLock) {
+  if (!slotLock.owned) {
+    return EMPTY_GAMEPAD;
+  }
+
+  const preferredById = gamepads.find(
+    (gamepad) => gamepad.id === slotAssignment.preferredId,
+  );
+
+  if (preferredById) {
+    return preferredById;
+  }
+
+  const preferredByIndex = gamepads.find(
+    (gamepad) => gamepad.index === slotAssignment.preferredIndex,
+  );
+
+  if (preferredByIndex) {
+    return preferredByIndex;
+  }
+
+  return gamepads[getSlotIndex(slot)] ?? EMPTY_GAMEPAD;
 }
 
 function getHidGroupKey(device) {
@@ -1192,8 +1216,15 @@ export default function App() {
   const gamepads = useGamepads();
   const keyboardGamepads = useKeyboardGamepads();
   const hid = useHidDevices();
-  const ownedSlotGamepad = resolveOwnedSlotGamepad(gamepads, tabSlot.slot, slotLock);
-  const slotAssignment = useSlotAssignment(ownedSlotGamepad, tabSlot.slot, slotLock);
+  const baseSlotGamepad =
+    slotLock.owned ? gamepads[getSlotIndex(tabSlot.slot)] ?? EMPTY_GAMEPAD : EMPTY_GAMEPAD;
+  const slotAssignment = useSlotAssignment(baseSlotGamepad, tabSlot.slot, slotLock);
+  const ownedSlotGamepad = resolveOwnedSlotGamepad(
+    gamepads,
+    tabSlot.slot,
+    slotAssignment,
+    slotLock,
+  );
   const firstPhysicalGamepad =
     tabSlot.slot === "1" ? ownedSlotGamepad : EMPTY_GAMEPAD;
   const secondPhysicalGamepad =
